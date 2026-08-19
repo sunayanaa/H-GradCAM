@@ -1,7 +1,6 @@
 # Harmonic Grad-CAM: Structure-Aware Gradient Saliency for Music Genre Explanation
 
-**Submitted to IEEE Signal Processing Letters, 2026**  
-By Sridharan Sankaran  (sridharan.sankaran@ieee.org)
+### Sridharan Sankaran (sridharan.sankaran@ieee.org)
 
 ---
 
@@ -9,12 +8,14 @@ By Sridharan Sankaran  (sridharan.sankaran@ieee.org)
 
 This repository contains the complete experimental pipeline for the paper
 *"Harmonic Grad-CAM: Structure-Aware Gradient Saliency for Music Genre Explanation"*.
-Six Python scripts implement five experiments, reproducing all tables and figures
-in the main manuscript and supplementary material.
+Ten Python scripts implement five original experiments (01–06) and four
+reviewer-response experiments (07–10), reproducing all tables and figures
+in the main manuscript, supplementary material, and response to reviewers.
 
-H-GradCAM decomposes a standard Grad-CAM base map — computed on a Constant-Q
-Transform (CQT) backbone — into separate harmonic ($L_H^c$) and percussive
-($L_P^c$) saliency streams via HPSS masks applied at full input resolution.
+H-GradCAM decomposes a standard Grad-CAM base map — computed on a
+Constant-Q Transform (CQT) backbone — into separate harmonic ($L_H^c$)
+and percussive ($L_P^c$) saliency streams via HPSS masks applied at full
+input resolution, without degrading attribution faithfulness.
 
 ---
 
@@ -43,60 +44,67 @@ pip install torch torchaudio librosa numpy scikit-learn matplotlib seaborn tqdm 
 
 ---
 
-## Google Drive Setup
+## Storage Configuration
 
-All scripts read inputs from and write outputs to **Google Drive**.
-Mount your Drive at the start of each session. The following directory
-structure is assumed:
+**Google Drive** is used for raw dataset files input.
+**PROJECT_DIR in Google Drive** at `/content/drive/MyDrive/paper/harmonic-GradCAM/` is used for all computed outputs (models, caches, results, figures).
 
+PROJECT_DIR configuration (all scripts):
 ```
-MyDrive/
-├── datasets/
-│   ├── GTZAN.zip
-│   ├── FMA-small.zip
-│   ├── fma_metadata.zip
-│   └── Ballroom/
-│       ├── data1.tar.gz
-│       └── data2.tar.gz
-└── paper/harmonic-GradCAM/                  ← script outputs written here
-    ├── model_01_baseline_ls.pth
-    ├── model_01_baseline_mel.pth
-    ├── gtzan_cqt_cache.pkl
-    ├── gtzan_mel_cache.pkl
-    ├── fma_cqt_cache.pkl
-    ├── ballroom_cqt_cache.pkl
-    └── ...
+Path: /content/drive/MyDrive/paper/harmonic-GradCAM/
 ```
 
-Cached features (`.pkl`) and trained models (`.pth`) are written to Drive
+The first run of any script creates the PROJECT_DIR directory automatically.
+Cached features (.pkl) and trained models (.pth) are saved to PROJECT_DIR
 after first computation and reloaded on subsequent runs, so sessions can be
 interrupted and resumed without recomputing expensive features.
+
+Google Drive dataset paths:
+```
+MyDrive/datasets/GTZAN.zip
+MyDrive/datasets/FMA-small.zip
+MyDrive/datasets/fma_metadata.zip
+MyDrive/datasets/Ballroom/data1.tar.gz
+```
 
 ---
 
 ## Execution Order
 
-Scripts must be run in the order listed below. Each script depends on
-outputs from previous scripts.
+Scripts must be run in the order listed. Each script depends on outputs
+from previous scripts. Programs 07-10 are reviewer-response experiments
+and require outputs from 01-06 to be present in PROJECT_DIR.
 
 ```
-01_baseline_classification.py   →   model_01_baseline_ls.pth
+01_baseline_classification.py   ->  model_01_baseline_ls.pth
                                      gtzan_cqt_cache.pkl
 
-02_mel_baseline.py              →   model_01_baseline_mel.pth
+02_mel_baseline.py              ->  model_01_baseline_mel.pth
                                      gtzan_mel_cache.pkl
 
-03_exp2_faithfulness.py         →   exp2_faithfulness_results.json
+03_exp2_faithfulness.py         ->  exp2_faithfulness_results.json
                                      fig_03_01_dauc_iauc_curves.png
 
-04_exp3_harmonic_dominance.py   →   exp3_rh_results.json
-                                     fig_03_02_rh_boxplot.png  ← Fig. S3
+04_exp3_harmonic_dominance.py   ->  exp3_rh_results.json
+                                     fig_03_02_rh_boxplot.png
 
-05_exp4_ablation.py             →   exp4_ablation_results.json
-                                     fig_04_01_ablation_bar.png  ← Fig. S4
+05_exp4_ablation.py             ->  exp4_ablation_results.json
+                                     fig_04_01_ablation_bar.png
 
-06_exp5_generalisation.py       →   exp5_generalisation_summary.json
-                                     fig_05_01_generalisation_bar.png  ← Fig. S5
+06_exp5_generalisation.py       ->  exp5_generalisation_summary.json
+                                     fig_05_01_generalisation_bar.png
+
+07_hpss_mask_energy_control.py  ->  exp6_mask_energy_control.json
+                                     fig_06_01_energy_vs_rh.png
+
+08_qualitative_saliency_maps.py ->  fig_07_01_saliency_maps.png
+                                     exp7_track_metadata.json
+
+09_tost_equivalence_test.py     ->  exp8_tost_results.json
+                                     fig_08_01_tost_plot.png
+
+10_lambda_sweep.py              ->  exp9_lambda_sweep.json
+                                     fig_09_01_lambda_sweep.png
 ```
 
 ---
@@ -107,20 +115,19 @@ outputs from previous scripts.
 **Version 1.4**
 
 Trains a Short-chunk ResNet on GTZAN using CQT input with label smoothing
-(`ε = 0.1`). Implements 10-fold cross-validation with epoch-level
-checkpointing and Drive-based resume capability.
+(epsilon = 0.1). Implements 10-fold cross-validation with epoch-level
+checkpointing and PROJECT_DIR-based resume capability.
 
 | | |
 |---|---|
-| **Input** | `GTZAN.zip` from Google Drive |
-| **Output** | `model_01_baseline_ls.pth`, `gtzan_cqt_cache.pkl`, metrics JSON, 3 figures |
-| **Key result** | 97.36% ± 0.68% accuracy, macro F1 0.9736 (Table 1 in paper) |
-| **GPU time** | ~8 hours (10 folds × 50 epochs) |
+| **Input** | GTZAN.zip from Google Drive |
+| **Output** | model_01_baseline_ls.pth, gtzan_cqt_cache.pkl, metrics JSON, 3 figures |
+| **Key result** | 97.36% +/- 0.68% accuracy, macro F1 0.9736 (Table 1 in paper) |
+| **GPU time** | ~8 hours (10 folds x 50 epochs) |
 
-> **Note:** Label smoothing (`ε = 0.1`) is essential. Without it, logit ranges
-> of 17–24 units cause softmax saturation, rendering Grad-CAM gradients
-> uninformative. See Supplementary S2 for the temperature scaling calibration
-> that this enables.
+Note: Label smoothing (epsilon = 0.1) is essential. Without it, logit ranges
+of 17-24 units cause softmax saturation, rendering Grad-CAM gradients
+uninformative. See Supplementary S2 for the temperature scaling calibration.
 
 ---
 
@@ -129,17 +136,17 @@ checkpointing and Drive-based resume capability.
 
 Trains the same Short-chunk ResNet on GTZAN using Mel spectrogram input.
 Produces the Mel baseline row in Table 1 and the Ablation Variant A model
-consumed by `05_exp4_ablation.py`.
+consumed by 05_exp4_ablation.py.
 
 | | |
 |---|---|
-| **Input** | `GTZAN.zip` from Google Drive |
-| **Output** | `model_01_baseline_mel.pth`, `gtzan_mel_cache.pkl`, metrics JSON, 3 figures |
-| **Key result** | 96.23% ± 0.59% accuracy, macro F1 0.9624 (Table 1 in paper) |
-| **GPU time** | ~8 hours (10 folds × 50 epochs) |
+| **Input** | GTZAN.zip from Google Drive |
+| **Output** | model_01_baseline_mel.pth, gtzan_mel_cache.pkl, metrics JSON, 3 figures |
+| **Key result** | 96.23% +/- 0.59% accuracy, macro F1 0.9624 (Table 1 in paper) |
+| **GPU time** | ~8 hours (10 folds x 50 epochs) |
 
-> **Important:** `model_01_baseline_mel.pth` is the canonical filename expected
-> by `05_exp4_ablation.py`. Do not rename this file.
+Important: model_01_baseline_mel.pth is the canonical filename expected
+by 05_exp4_ablation.py. Do not rename this file.
 
 ---
 
@@ -148,95 +155,144 @@ consumed by `05_exp4_ablation.py`.
 
 Evaluates faithfulness of H-GradCAM, Grad-CAM, and Grad-CAM++ on GTZAN
 using Deletion AUC (DAUC) and Insertion AUC (IAUC). Uses a mean-CQT
-spectrogram baseline (not zero) to keep perturbed inputs in-distribution
-for BatchNorm, and temperature scaling (T = 3.0) for calibrated softmax
-outputs.
+spectrogram baseline and temperature scaling (T = 3.0).
 
 | | |
 |---|---|
-| **Input** | `model_01_baseline_ls.pth`, `gtzan_cqt_cache.pkl` |
-| **Output** | `exp2_faithfulness_results.json`, `table_03_01_faithfulness.json`, `fig_03_01_dauc_iauc_curves.png` |
-| **Key result** | DAUC: Grad-CAM 0.2237, H-GradCAM 0.2240 (Table 2 in paper) |
-| **GPU time** | ~28 minutes (50 perturbation steps × 994 samples × 3 methods) |
+| **Input** | model_01_baseline_ls.pth, gtzan_cqt_cache.pkl (PROJECT_DIR) |
+| **Output** | exp2_faithfulness_results.json, table_03_01_faithfulness.json, fig_03_01_dauc_iauc_curves.png |
+| **Key result** | DAUC: Grad-CAM 0.2237, H-GradCAM 0.2235 — parity (Table 2) |
+| **GPU time** | ~28 minutes |
 
-> **Key design decisions:**
-> - H-GradCAM uses Option A (input-space coherence masking). Coherence
->   weighting at feature-map resolution (~9×5) destroys harmonic structure;
->   upsampling to full CQT resolution (130×84) before applying HPSS masks
->   preserves the 84-bin frequency axis where partials are resolvable.
-> - Stratified test split guarantees all 10 genres are represented (cache
->   is stored genre-sequentially; naive slicing returns only one genre).
+H-GradCAM preserves Grad-CAM faithfulness while providing acoustically
+structured decomposition. DAUC/IAUC parity is the intended result.
 
 ---
 
 ### `04_exp3_harmonic_dominance.py` — Experiment 3 (R_H Analysis)
 **Version 1.0**
 
-Computes the harmonic saliency ratio R_H = ‖L_H‖₁ / (‖L_H‖₁ + ‖L_P‖₁)
-for each correctly classified test sample. Aggregates per genre, runs a
-Mann-Whitney U test comparing harmonically-prior vs percussively-prior
-genre groups, and produces the box plot figure (Fig. S3 in supplementary).
+Computes the harmonic saliency ratio R_H for each correctly classified
+test sample. Aggregates per genre and runs Mann-Whitney U test.
 
 | | |
 |---|---|
-| **Input** | `model_01_baseline_ls.pth`, `gtzan_cqt_cache.pkl` |
-| **Output** | `exp3_rh_results.json`, `table_03_02_rh_genre.json`, `fig_03_02_rh_boxplot.png` |
-| **Key result** | R_H ≈ 0.48 across all genres, Mann-Whitney p = 0.86 (Experiment 3 in paper) |
+| **Input** | model_01_baseline_ls.pth, gtzan_cqt_cache.pkl (PROJECT_DIR) |
+| **Output** | exp3_rh_results.json, table_03_02_rh_genre.json, fig_03_02_rh_boxplot.png |
+| **Key result** | R_H approximately 0.48 across all genres (Experiment 3 in paper) |
 | **GPU time** | ~75 minutes |
-
-> **Key finding:** The uniform R_H distribution (between-genre range < 0.02)
-> reveals that the ResNet distributes gradient attention approximately equally
-> across harmonic and percussive spectral regions regardless of genre —
-> challenging the assumption that genre classifiers specialise acoustically.
 
 ---
 
 ### `05_exp4_ablation.py` — Experiment 4 (Ablation Study)
 **Version 1.0**
 
-Evaluates four ablation variants under the same DAUC/IAUC protocol as
-Experiment 2, isolating the contribution of each H-GradCAM component:
-
-| Variant | Configuration |
-|---|---|
-| A | Grad-CAM + Mel spectrogram (weakest baseline) |
-| B | Grad-CAM + CQT |
-| C | Grad-CAM + CQT + HPSS masking |
-| D | H-GradCAM: CQT + HPSS + coherence map (proposed) |
+Evaluates four ablation variants (A: Mel, B: CQT, C: CQT+HPSS,
+D: H-GradCAM full) under the same DAUC/IAUC protocol as Experiment 2.
 
 | | |
 |---|---|
-| **Input** | `model_01_baseline_ls.pth`, `model_01_baseline_mel.pth`, `gtzan_cqt_cache.pkl`, `gtzan_mel_cache.pkl` |
-| **Output** | `exp4_ablation_results.json`, `table_04_01_ablation.json`, `fig_04_01_ablation_bar.png` |
-| **Key result** | DAUC drop of 0.210 from Variant A to B; Variants B–D within 0.001 (Table 3 in paper) |
-| **GPU time** | ~2 hours (4 variants × 994 samples) |
-
-> **Note on Mel cache:** If `gtzan_mel_cache.pkl` is not present on Drive,
-> the script generates an approximation via filterbank mapping from the CQT
-> cache (~5 minutes). For exact Mel features, ensure `02_mel_baseline.py`
-> has been run first.
+| **Input** | model_01_baseline_ls.pth, model_01_baseline_mel.pth, both caches (PROJECT_DIR) |
+| **Output** | exp4_ablation_results.json, table_04_01_ablation.json, fig_04_01_ablation_bar.png |
+| **Key result** | DAUC drop of 0.210 from Variant A to B; Variants B-D within 0.001 (Table 3) |
+| **GPU time** | ~2 hours |
 
 ---
 
 ### `06_exp5_generalisation.py` — Experiment 5 (Generalisation Study)
 **Version 1.0**
 
-Trains dataset-specific Short-chunk ResNet backbones from scratch on
-FMA-Small (8 genres) and Ballroom (8 dance styles), then evaluates
-H-GradCAM vs Grad-CAM faithfulness on both. Includes fold-level and
-epoch-level (every 10 epochs) Drive checkpointing for session disconnect
-recovery.
+Trains dataset-specific backbones on FMA-Small (8 genres) and Ballroom
+(8 dance styles), then evaluates H-GradCAM vs Grad-CAM faithfulness.
 
 | | |
 |---|---|
-| **Input** | `FMA-small.zip`, `fma_metadata.zip`, `Ballroom/data1.tar.gz` from Drive |
-| **Output** | `fma_cqt_cache.pkl`, `ballroom_cqt_cache.pkl`, `model_fma_best.pth`, `model_ballroom_best.pth`, `exp5_generalisation_summary.json`, `fig_05_01_generalisation_bar.png` |
-| **Key result** | DAUC clusters in 0.22–0.25 across all datasets; H-GradCAM/Grad-CAM gap ≤ 0.0003 (Table 4 in paper) |
-| **GPU time** | ~4 hours total (FMA: ~3.5h, Ballroom: ~0.5h) |
+| **Input** | FMA-small.zip, fma_metadata.zip, Ballroom/data1.tar.gz (Drive) |
+| **Output** | fma_cqt_cache.pkl, ballroom_cqt_cache.pkl, two models, exp5_generalisation_summary.json, fig_05_01_generalisation_bar.png |
+| **Key result** | DAUC 0.22-0.25 across datasets; H-GradCAM/Grad-CAM gap <= 0.0003 (Table 4) |
+| **GPU time** | ~4 hours total |
 
-> **Ballroom note:** Rumba-American (7 tracks), Rumba-International (51),
-> and Rumba-Misc (40) are merged into a single Rumba class (98 tracks)
-> due to insufficient per-class sample size for reliable fold evaluation.
+Ballroom: Rumba-American (7), Rumba-International (51), Rumba-Misc (40)
+merged into single Rumba class (98 tracks) due to small per-class size.
+
+---
+
+### `07_hpss_mask_energy_control.py` — Reviewer Response: Mask Energy Control
+**Version 1.1**
+
+Addresses reviewer concern that R_H approximately 0.48 may reflect HPSS mask
+geometry rather than model attention. For each test sample, computes the raw
+CQT energy fraction in the harmonic mask region (E_H_raw) without any saliency
+weighting, then compares to R_H from H-GradCAM. A paired Wilcoxon signed-rank
+test determines whether R_H differs significantly from mask geometry.
+
+Input (PROJECT_DIR): model_01_baseline_ls.pth, gtzan_cqt_cache.pkl
+Output (PROJECT_DIR): exp6_mask_energy_control.json, fig_06_01_energy_vs_rh.png, table_06_control.json
+
+Key result: W=70961, p<10^{-80} — R_H reflects genuine model attention,
+not mask geometry. Classical delta=+0.204, jazz delta=+0.212.
+GPU time: ~25 minutes. Results reported in Response to Reviewers (R2.2).
+
+---
+
+### `08_qualitative_saliency_maps.py` — Reviewer Response: L_H and L_P Visualisation
+**Version 1.0**
+
+Generates side-by-side visualisations of the CQT spectrogram, harmonic
+saliency map L_H, and percussive saliency map L_P for six representative
+GTZAN tracks (two per acoustic category: harmonic-dominant, percussive-
+dominant, mixed). Sample selection is deterministic: first correctly
+classified test sample per genre from the stratified split.
+
+Input (PROJECT_DIR): model_01_baseline_ls.pth, gtzan_cqt_cache.pkl
+Output (PROJECT_DIR): fig_07_01_saliency_maps.png, exp7_track_metadata.json
+
+Key result: Metal shows clearest percussive stream activation; classical
+and jazz show distributed horizontal harmonic structure in L_H.
+GPU time: ~10 minutes.
+
+Figure not included in main paper due to 4-page limit.
+Available in supplementary materials and at this repository.
+Results reported in Response to Reviewers (R2.4).
+
+---
+
+### `09_tost_equivalence_test.py` — Reviewer Response: TOST Equivalence Test
+**Version 1.0**
+
+Addresses reviewer request for a formal equivalence test and effect size
+on the R_H genre group comparison. Runs Two One-Sided Tests (TOST) with
+equivalence bound +/-0.05 comparing harmonically-prior genres
+{blues, classical, country, jazz} against percussively-prior genres
+{disco, hiphop, metal, rock}. Also reports Cohen's d and bootstrap 95% CI.
+
+Input (PROJECT_DIR): exp6_mask_energy_control.json (output of Program 07)
+Output (PROJECT_DIR): exp8_tost_results.json, fig_08_01_tost_plot.png
+
+Key result: p_TOST<0.001, Cohen's d=-0.046 (negligible),
+90% CI=[-0.003,+0.001] within +/-0.05 bound. Genre groups are
+statistically equivalent.
+GPU time: None — statistical analysis only.
+Results reported in Response to Reviewers (R2.3) and Discussion.
+
+---
+
+### `10_lambda_sweep.py` — Reviewer Response: Lambda Sensitivity Sweep
+**Version 1.0**
+
+Addresses reviewer concern that lambda=0.5 in the joint map equation is
+arbitrary and unablated. Computes H-GradCAM DAUC and IAUC for lambda in
+{0.0, 0.25, 0.5, 0.75, 1.0} on the GTZAN stratified test set. A flat
+curve across lambda values confirms the method is robust to this parameter.
+
+Input (PROJECT_DIR): model_01_baseline_ls.pth, gtzan_cqt_cache.pkl
+Output (PROJECT_DIR): exp9_lambda_sweep.json, fig_09_01_lambda_sweep.png
+
+Key result: DAUC range=0.0014, IAUC range=0.0069 — both within one
+standard deviation at every lambda value. lambda=0.5 is the symmetric
+default and IAUC optimum.
+GPU time: ~45 minutes (5 lambda values x 985 samples x 50 perturbation steps).
+Results reported in Response to Reviewers (R1.4) and Discussion.
 
 ---
 
@@ -252,13 +308,14 @@ All experiments share the following configuration unless stated otherwise:
 | Sample rate | 22,050 Hz |
 | Batch size | 32 |
 | Optimiser | Adam (lr = 1e-4, weight decay = 1e-5) |
-| Label smoothing | ε = 0.1 |
+| Label smoothing | epsilon = 0.1 |
 | Early stopping patience | 15 epochs |
 | Max epochs | 50 |
 | Perturbation steps | 50 |
 | Temperature scaling | T = 3.0 |
-| HPSS filter lengths | Δk = Δt = 31, β = 2 |
-| Coherence harmonics | N = 8, p ∈ [12, 36] bins |
+| HPSS filter lengths | delta_k = delta_t = 31, beta = 2 |
+| Coherence harmonics | N = 8, p in [12, 36] bins |
+| Equivalence bound (TOST) | +/-0.05 |
 
 ---
 
@@ -266,12 +323,12 @@ All experiments share the following configuration unless stated otherwise:
 
 | Dataset | Source | Tracks | Classes | Used in |
 |---|---|---|---|---|
-| GTZAN | https://zenodo.org/records/3534000 | 1,000 | 10 genres | Exp 1–4 |
+| GTZAN | https://zenodo.org/records/3534000 | 1,000 | 10 genres | Exp 1-4, 07-10 |
 | FMA-Small | https://github.com/mdeff/fma | 8,000 | 8 genres | Exp 5 |
 | Ballroom | https://mtg.upf.edu/ismir2004/contest/tempoContest | 698 | 8 dance styles | Exp 5 |
 
 Cached CQT features and trained model weights are available from the
-author on request.
+author on request (sridharan.sankaran@ieee.org).
 
 ---
 
@@ -279,14 +336,32 @@ author on request.
 
 | Output file | Paper location |
 |---|---|
-| `fig_01_02_per_genre_f1.png` | Table 2 (per-genre F1) |
-| `fig_03_01_dauc_iauc_curves.png` | Supplementary Fig. S2 |
-| `fig_03_02_rh_boxplot.png` | Supplementary Fig. S1 |
-| `fig_04_01_ablation_bar.png` | Supplementary Fig. S3 |
-| `fig_05_01_generalisation_bar.png` | Supplementary Fig. S4 |
-| `exp2_faithfulness_results.json` | Table 2 (faithfulness) |
-| `exp4_ablation_results.json` | Table 3 (ablation) |
-| `exp5_generalisation_summary.json` | Table 4 (generalisation) |
+| fig_03_01_dauc_iauc_curves.png | Supplementary Fig. S2 |
+| fig_03_02_rh_boxplot.png | Supplementary Fig. S1 |
+| fig_04_01_ablation_bar.png | Supplementary Fig. S3 |
+| fig_05_01_generalisation_bar.png | Supplementary Fig. S4 |
+| fig_06_01_energy_vs_rh.png | Response to Reviewers (R2.2) |
+| fig_07_01_saliency_maps.png | Response to Reviewers (R2.4) |
+| fig_08_01_tost_plot.png | Response to Reviewers (R2.3) |
+| fig_09_01_lambda_sweep.png | Response to Reviewers (R1.4) |
+| exp2_faithfulness_results.json | Table 2 (faithfulness) |
+| exp4_ablation_results.json | Table 3 (ablation) |
+| exp5_generalisation_summary.json | Table 4 (generalisation) |
+| exp6_mask_energy_control.json | Discussion (Wilcoxon W=70,961) |
+| exp8_tost_results.json | Discussion (TOST p<0.001) |
+| exp9_lambda_sweep.json | Discussion (lambda sweep) |
 
 ---
 
+## Related Work
+
+This paper is the third in a coherent programme of frequency-aware
+explainability research for music genre classification:
+
+- HarmonicLIME — Frequency-aware local explanations for deep music
+  genre classification. IEEE Signal Processing Letters, 2026.
+  doi: 10.1109/LSP.2026.3694788
+
+- HarmonicSHAP — Semantic coalition attribution for explainable music
+  genre classification. Zenodo preprint, May 2026.
+  doi: 10.5281/zenodo.20470359
