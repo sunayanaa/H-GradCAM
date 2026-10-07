@@ -1,9 +1,9 @@
-# Program: 07_hpss_mask_energy_control.py
-# Version: 1.1
+# Program: 07_exp6_hpss_mask_energy_control.py
+# Version: 1.2
 # Description:
-#     Experiment 6 (Reviewer Response) — HPSS Mask Energy Control.
+#     Experiment 6 — HPSS Mask Energy Control.
 # 
-#     Addresses Reviewer 1 and Reviewer 2 concern: R_H ≈ 0.48 may
+#     R_H ≈ 0.48 may
 #     reflect HPSS mask geometry rather than model attention.
 # 
 #     For each test sample computes two quantities:
@@ -22,11 +22,11 @@
 #     comparing R_H vs E_H_raw distributions.
 # 
 # Input:
-#     - model_01_baseline_ls.pth    (PROJECT_DIR: /content/drive/MyDrive/paper/harmonic-GradCAM/)
-#     - gtzan_cqt_cache.pkl         (PROJECT_DIR: /content/drive/MyDrive/paper/harmonic-GradCAM/)
+#     - model_01_baseline_ls.pth    (Google Drive: PROJECT_DIR)
+#     - gtzan_cqt_cache.pkl         (Google Drive: PROJECT_DIR)
 #     - GTZAN datasets still sourced from Google Drive
 # 
-# Output (PROJECT_DIR + local):
+# Output (Google Drive: PROJECT_DIR):
 #     - exp6_mask_energy_control.json    Per-genre E_H_raw, R_H, Delta
 #     - fig_06_01_energy_vs_rh.png       Bar chart: E_H_raw vs R_H per genre
 #     - table_06_control.json            Summary table for paper
@@ -34,8 +34,11 @@
 # GPU Required: Yes
 # 
 # Change Log:
+#     v1.2 - compute_rh updated to use unnormalised masked products
+#             with C(t,k) weighting, matching revised Program 04 v1.1.
+#             R_H now consistent with updated Section II-D equations.
+#     v1.1 - Updated to new FTP server (68.168.209.18).
 #     v1.0 - Initial implementation (reviewer response).
-
 
 # ============================================================================
 # Dependencies
@@ -79,85 +82,57 @@ if not torch.cuda.is_available():
 print("CUDA available: True. Proceeding...")
 
 # ============================================================================
-# Mount Drive  (datasets only)
+# Mount Drive  (datasets + persistent storage)
 # ============================================================================
 from google.colab import drive
 drive.mount('/content/drive')
 
 # ============================================================================
-# PROJECT_DIR Configuration
+# Google Drive Configuration
 # ============================================================================
-PROJECT_DIR = "/content/drive/MyDrive/paper/harmonic-GradCAM/"
-TIMEOUT_SECONDS = 60
-MAX_RETRIES = 3
+PROJECT_DIR = "/content/drive/MyDrive/paper/harmonic-GradCAM/"  # Persistent storage
 
 # ============================================================================
 # Google Drive Helper Functions
 # ============================================================================
-def copy_to_project(local_filepath, remote_filename):
-    """Copy a local file to PROJECT_DIR (Google Drive)."""
-    project_filepath = os.path.join(PROJECT_DIR, remote_filename)
-    os.makedirs(os.path.dirname(project_filepath), exist_ok=True)
-    for attempt in range(1, MAX_RETRIES + 1):
-        try:
-            shutil.copy2(local_filepath, project_filepath)
-            return
-        except Exception as e:
-            print(f"[PROJECT_DIR] copy attempt {attempt}/{MAX_RETRIES} for "
-                  f"{remote_filename} failed: {e}")
-            if attempt == MAX_RETRIES:
-                raise
-            time.sleep(5)
+def ensure_project_dir():
+    """Create PROJECT_DIR on Google Drive if it does not already exist."""
+    os.makedirs(PROJECT_DIR, exist_ok=True)
+    print(f"[Drive] Project directory confirmed: {PROJECT_DIR}")
 
 
-def copy_from_project(remote_filename, local_filepath, verbose=True, skip_if_exists=True):
-    """Copy a file from PROJECT_DIR (Google Drive) to local path."""
-    project_filepath = os.path.join(PROJECT_DIR, remote_filename)
-    if not os.path.isfile(project_filepath):
-        print(f"[PROJECT_DIR] {remote_filename} not found in PROJECT_DIR")
-        return False
-    
+def upload_to_drive(local_filepath, remote_filename):
+    """Copy a local file to PROJECT_DIR on Google Drive."""
+    dest = os.path.join(PROJECT_DIR, remote_filename)
+    shutil.copy2(local_filepath, dest)
+
+
+def download_from_drive(remote_filename, local_filepath,
+                        verbose=True, skip_if_exists=True):
+    """Copy a file from PROJECT_DIR on Google Drive to local disk.
+    Skips the copy entirely if a local copy already exists AND its
+    size matches the source's (a size mismatch means re-copy)."""
+    src = os.path.join(PROJECT_DIR, remote_filename)
+
     if skip_if_exists and os.path.exists(local_filepath):
+        if not os.path.exists(src):
+            src_size = None
+        else:
+            src_size = os.path.getsize(src)
         local_size = os.path.getsize(local_filepath)
-        remote_size = os.path.getsize(project_filepath)
-        if remote_size == local_size:
-            print(f"[PROJECT_DIR] {local_filepath} already exists locally "
+        if src_size is None or local_size == src_size:
+            print(f"[Drive] {local_filepath} already exists locally "
                   f"({local_size / 1e6:.1f} MB), skipping copy.")
             return True
-        print(f"[PROJECT_DIR] Size mismatch ({local_size} vs {remote_size}) "
+        print(f"[Drive] Size mismatch ({local_size} vs {src_size}) "
               f"— re-copying.")
-    
-    for attempt in range(1, MAX_RETRIES + 1):
-        try:
-            os.makedirs(os.path.dirname(local_filepath), exist_ok=True)
-            total_size = os.path.getsize(project_filepath)
-            
-            with open(local_filepath, "wb") as f, tqdm(
-                total=total_size, unit="B", unit_scale=True,
-                unit_divisor=1024,
-                desc=f"[PROJECT_DIR] {remote_filename}", disable=not verbose,
-            ) as pbar:
-                with open(project_filepath, "rb") as src:
-                    while True:
-                        chunk = src.read(8192)
-                        if not chunk:
-                            break
-                        f.write(chunk)
-                        pbar.update(len(chunk))
-            return True
-        except Exception as e:
-            print(f"[PROJECT_DIR] download attempt {attempt}/{MAX_RETRIES} for "
-                  f"{remote_filename} failed: {e}")
-            if attempt == MAX_RETRIES:
-                return False
-            time.sleep(5)
-    return False
 
+    if not os.path.exists(src):
+        print(f"[Drive] {remote_filename} not found in {PROJECT_DIR}")
+        return False
 
-def project_file_exists(remote_filename):
-    """Check if a file exists in PROJECT_DIR (Google Drive)."""
-    project_filepath = os.path.join(PROJECT_DIR, remote_filename)
-    return os.path.isfile(project_filepath)
+    shutil.copy2(src, local_filepath)
+    return True
 
 # ============================================================================
 # Local Paths
@@ -271,10 +246,25 @@ def _resize_to(sal, target):
 
 
 def compute_rh(model, cqt, label, device, M_H, M_P):
-    """
-    H-GradCAM Option A — identical to Experiment 2 v1.5.
-    Returns R_H = ||L_H||_1 / (||L_H||_1 + ||L_P||_1).
-    """
+    # Computes R_H using unnormalised masked products with C(t,k),
+    # consistent with revised Program 04 v1.1 and Section II-D equations.
+    from scipy.ndimage import median_filter as _mf
+    # Coherence map (simplified — autocorrelation peak lag)
+    log_mag = np.log1p(cqt)
+    T, K    = cqt.shape
+    C       = np.zeros((T, K), dtype=np.float32)
+    for t in range(T):
+        fr  = log_mag[t]; fm = fr.max() + 1e-8
+        ac  = np.correlate(fr, fr, mode='full')[K-1:]
+        lag = int(np.argmax(ac[12:36])) + 12
+        for k in range(K):
+            s = 0.0
+            for n in range(1, 9):
+                p = k + n * lag
+                if p >= K: break
+                s += fr[p] / fm
+            C[t, k] = np.tanh(s)
+
     model.zero_grad()
     x   = torch.FloatTensor(cqt[None, None, :, :]).to(device)
     x.requires_grad_(True)
@@ -288,12 +278,13 @@ def compute_rh(model, cqt, label, device, M_H, M_P):
         (weights[:, None, None] * acts).sum(0)
     ).cpu().detach().numpy()
 
-    cam_full = _normalise(_resize_to(cam_base, cqt.shape))
-    cam_h    = _normalise(cam_full * M_H)
-    cam_p    = _normalise(cam_full * M_P)
+    cam_full  = _normalise(_resize_to(cam_base, cqt.shape))
+    # Unnormalised raw products — preserves relative magnitudes
+    cam_h_raw = cam_full * C * M_H
+    cam_p_raw = cam_full * (1.0 - C) * M_P
 
-    l1_h  = float(cam_h.sum())
-    l1_p  = float(cam_p.sum())
+    l1_h  = float(cam_h_raw.sum())
+    l1_p  = float(cam_p_raw.sum())
     denom = l1_h + l1_p
     return l1_h / denom if denom > 1e-8 else 0.5
 
@@ -336,12 +327,16 @@ def main():
 
     device = torch.device('cuda')
 
-    # ---- Step 1: Download model from PROJECT_DIR ----
-    print("\n[INFO] Copying model from PROJECT_DIR...")
-    ok = copy_from_project("model_01_baseline_ls.pth", MODEL_LOCAL)
+    # ---- Step 0: Ensure Drive project directory exists ----
+    print("\n[INFO] Ensuring Drive project directory exists...")
+    ensure_project_dir()
+
+    # ---- Step 1: Download model from Drive ----
+    print("\n[INFO] Downloading model from Drive...")
+    ok = download_from_drive("model_01_baseline_ls.pth", MODEL_LOCAL)
     if not ok:
         print("[ERROR] model_01_baseline_ls.pth not found in PROJECT_DIR.")
-        print("        Copy it first from your previous experiment outputs.")
+        print("        Upload it first from your previous experiment outputs.")
         sys.exit(1)
 
     model = ShortChunkResNet().to(device)
@@ -352,12 +347,12 @@ def main():
     model.eval()
     print("[INFO] Model loaded successfully.")
 
-    # ---- Step 2: Download CQT cache from PROJECT_DIR ----
-    print("\n[INFO] Copying CQT cache from PROJECT_DIR...")
-    ok = copy_from_project("gtzan_cqt_cache.pkl", CACHE_LOCAL)
+    # ---- Step 2: Download CQT cache from Drive ----
+    print("\n[INFO] Downloading CQT cache from Drive...")
+    ok = download_from_drive("gtzan_cqt_cache.pkl", CACHE_LOCAL)
     if not ok:
         print("[ERROR] gtzan_cqt_cache.pkl not found in PROJECT_DIR.")
-        print("        Copy it first from your previous experiment outputs.")
+        print("        Upload it first from your previous experiment outputs.")
         sys.exit(1)
 
     with open(CACHE_LOCAL, 'rb') as f:
@@ -540,11 +535,11 @@ def main():
 
     print(f"[INFO] JSON results saved locally.")
 
-    # ---- Step 10: Upload all outputs to PROJECT_DIR ----
-    print("\n[INFO] Copying results to PROJECT_DIR...")
-    copy_to_project(fig_path,      'fig_06_01_energy_vs_rh.png')
-    copy_to_project(results_path,  'exp6_mask_energy_control.json')
-    copy_to_project(table_path,    'table_06_control.json')
+    # ---- Step 10: Upload all outputs to Drive ----
+    print("\n[INFO] Uploading results to Google Drive...")
+    upload_to_drive(fig_path,      'fig_06_01_energy_vs_rh.png')
+    upload_to_drive(results_path,  'exp6_mask_energy_control.json')
+    upload_to_drive(table_path,    'table_06_control.json')
 
     # ---- Final Summary ----
     print("\n" + "=" * 60)
@@ -555,7 +550,7 @@ def main():
     print(f"  Delta          : {global_delta:+.4f}")
     print(f"  Wilcoxon       : W={stat:.0f},  p={pval:.6f}")
     print(f"  Conclusion     : {conclusion}")
-    print(f"\n  PROJECT_DIR outputs    : {PROJECT_DIR}")
+    print(f"\n  Google Drive outputs : {PROJECT_DIR}")
     print(f"    fig_06_01_energy_vs_rh.png")
     print(f"    exp6_mask_energy_control.json")
     print(f"    table_06_control.json")

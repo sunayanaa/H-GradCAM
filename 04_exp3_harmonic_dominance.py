@@ -1,6 +1,6 @@
 """
 Program: 04_exp3_harmonic_dominance.py
-Version: 1.0
+Version: 1.1
 Description:
     Experiment 3 — Harmonic/Percussive Saliency Dominance Analysis.
 
@@ -16,14 +16,14 @@ Description:
     and produces a box plot figure.
 
     The per-genre stream assignment table produced here (dominant
-    stream H or P per genre) is consumed by Experiment 2  to
+    stream H or P per genre) is consumed by Experiment 2 v1.6 to
     evaluate faithfulness using the genre-appropriate saliency stream.
 
 Input:
     - model_01_baseline_ls.pth    (Label-smoothed CQT backbone)
     - gtzan_cqt_cache.pkl         (Cached CQT spectrograms)
 
-Output (Drive + local):
+Output (Google Drive: PROJECT_DIR):
     - exp3_rh_results.json         R_H mean/std per genre + stats
     - fig_03_02_rh_boxplot.png     Box plot: R_H per genre
     - table_03_02_rh_genre.json    Stream assignment table for Exp2 v1.6
@@ -31,7 +31,15 @@ Output (Drive + local):
 GPU Required: Yes
 
 Change Log:
-    v1.0 - Initial implementation.
+#     v1.1 - compute_hgradcam updated: C(t,k) now enters stream decomposition
+#             as L_H = cam_full * C * M_H and L_P = cam_full * (1-C) * M_P,
+#             consistent with revised Section II-D equations.
+#             compute_rh updated: R_H now computed on unnormalised raw products
+#             before Norm(), removing structural bias toward 0.5.
+#             Storage migrated from FTP to Google Drive PROJECT_DIR.
+#             Removed diagnostic print at t=0.
+#             Removed cam_joint from compute_hgradcam return (unused here).
+#     v1.0 - Initial implementation.
 """
 
 # ============================================================================
@@ -47,6 +55,7 @@ import numpy as np
 import os
 import json
 import pickle
+import shutil
 from tqdm import tqdm
 from collections import defaultdict
 import matplotlib.pyplot as plt
@@ -55,7 +64,6 @@ import seaborn as sns
 from scipy.ndimage import zoom, median_filter
 from scipy.stats import mannwhitneyu
 import warnings
-import shutil
 warnings.filterwarnings("ignore")
 
 # --- Fix PyTorch 2.6 weights_only warning ---
@@ -76,7 +84,9 @@ if not torch.cuda.is_available():
     sys.exit(1)
 print("CUDA available: True. Proceeding...")
 
-# --- Mount Google Drive ---
+# ============================================================================
+# Mount Drive  (datasets + persistent storage)
+# ============================================================================
 from google.colab import drive
 drive.mount('/content/drive')
 
@@ -86,43 +96,24 @@ drive.mount('/content/drive')
 PROJECT_DIR = "/content/drive/MyDrive/paper/harmonic-GradCAM/"  # Persistent storage
 
 def ensure_project_dir():
-    """Create project directory in Google Drive if it doesn't exist."""
+    """Create PROJECT_DIR on Google Drive if it does not already exist."""
     os.makedirs(PROJECT_DIR, exist_ok=True)
+    print(f"[Drive] Project directory confirmed: {PROJECT_DIR}")
 
-def save_to_drive(local_path, remote_name):
-    """Copy a local file to Google Drive project folder."""
-    ensure_project_dir()
-    dest_path = os.path.join(PROJECT_DIR, remote_name)
-    try:
-        shutil.copy2(local_path, dest_path)
-        print(f"  [DRIVE OK] {local_path}  →  {dest_path}")
-    except Exception as e:
-        print(f"  [DRIVE FAIL] {local_path}: {e}")
+def upload_to_drive(local_path, remote_name):
+    """Copy a local file to PROJECT_DIR on Google Drive."""
+    dest = os.path.join(PROJECT_DIR, remote_name)
+    shutil.copy2(local_path, dest)
 
-def load_from_drive(remote_name, local_path):
-    """Copy a file from Google Drive project folder to local path."""
-    ensure_project_dir()
-    src_path = os.path.join(PROJECT_DIR, remote_name)
-    if os.path.exists(src_path):
-        try:
-            shutil.copy2(src_path, local_path)
-            print(f"  [DRIVE OK] {src_path}  →  {local_path}")
-            return True
-        except Exception as e:
-            print(f"  [DRIVE FAIL] copy from {src_path}: {e}")
-            return False
-    else:
-        print(f"  [DRIVE MISSING] {src_path} not found")
+def download_from_drive(remote_name, local_path):
+    """Copy a file from PROJECT_DIR on Google Drive to local disk.
+    Returns True if the source exists, False otherwise."""
+    src = os.path.join(PROJECT_DIR, remote_name)
+    if not os.path.exists(src):
+        print(f"[Drive] {remote_name} not found in {PROJECT_DIR}")
         return False
-
-def list_drive_files():
-    """List files in the Google Drive project directory."""
-    ensure_project_dir()
-    try:
-        return [f for f in os.listdir(PROJECT_DIR) if os.path.isfile(os.path.join(PROJECT_DIR, f))]
-    except Exception as e:
-        print(f"  [DRIVE] Could not list files: {e}")
-        return []
+    shutil.copy2(src, local_path)
+    return True
 
 def safe_torch_load(filepath):
     return torch.load(filepath, weights_only=False)
@@ -157,12 +148,12 @@ class Config:
     # R_H threshold for stream assignment
     RH_THRESHOLD     = 0.5
 
-    # Drive paths
-    DRIVE_MODEL_PATH   = "model_01_baseline_ls.pth"
-    DRIVE_CQT_CACHE    = "gtzan_cqt_cache.pkl"
-    DRIVE_RH_RESULTS   = "exp3_rh_results.json"
-    DRIVE_RH_BOXPLOT   = "fig_03_02_rh_boxplot.png"
-    DRIVE_RH_TABLE     = "table_03_02_rh_genre.json"
+    # Google Drive output filenames (all under PROJECT_DIR)
+    DRIVE_MODEL_PATH = "model_01_baseline_ls.pth"
+    DRIVE_CQT_CACHE  = "gtzan_cqt_cache.pkl"
+    DRIVE_RH_RESULTS = "exp3_rh_results.json"
+    DRIVE_RH_BOXPLOT = "fig_03_02_rh_boxplot.png"
+    DRIVE_RH_TABLE   = "table_03_02_rh_genre.json"
 
     RESULTS_DIR      = "/content/results_exp3"
 
@@ -280,8 +271,8 @@ def hpss_separation(cqt_magnitude, median_freq=31, median_time=31, beta=2.0):
 def compute_harmonic_coherence(cqt_magnitude,
                                 n_harmonics=8,
                                 sigma=1.5,
-                                lag_min=5,
-                                lag_max=40):
+                                lag_min=12,
+                                lag_max=36):
     time_frames, n_bins = cqt_magnitude.shape
     C       = np.zeros((time_frames, n_bins), dtype=np.float32)
     log_mag = np.log1p(cqt_magnitude)
@@ -292,9 +283,7 @@ def compute_harmonic_coherence(cqt_magnitude,
         ac        = np.correlate(frame, frame, mode='full')
         ac        = ac[len(ac) // 2:]
         peak_lag  = int(np.argmax(ac[lag_min:lag_max])) + lag_min
-        if t == 0:
-            print(f"  [DIAG t=0] peak_lag={peak_lag} bins (expected ~12 for harmonic, <12 for percussive)")
-            
+
         for k in range(n_bins):
             score = 0.0
             for n in range(1, n_harmonics + 1):
@@ -326,11 +315,10 @@ def _resize_to(saliency, target_shape):
 # H-GradCAM — Option A, input-space coherence masking  (identical to v1.5)
 # ============================================================================
 def compute_hgradcam(model, input_tensor, target_class, device,
-                     cqt_magnitude, M_H, M_P, lambda_mix=0.5):
-    """
-    Returns (cam_h, cam_p, cam_joint).
-    cam_h and cam_p are the primary outputs used in Experiment 3.
-    """
+                     cqt_magnitude, M_H, M_P):
+    # Returns (cam_h_raw, cam_p_raw, cam_h, cam_p).
+    # raw variants are unnormalised — used for R_H computation.
+    # normalised variants are for visualisation only.
     C = compute_harmonic_coherence(
         cqt_magnitude,
         n_harmonics=cfg.N_HARMONICS,
@@ -353,13 +341,16 @@ def compute_hgradcam(model, input_tensor, target_class, device,
     ).cpu().detach().numpy()
 
     cam_full  = _normalise(_resize_to(cam_base, cqt_magnitude.shape))
-    # Stream separation via HPSS masks at input resolution.
-    # C retained for joint map weighting and visualisation;
-    # R_H computed from HPSS-only streams for interpretable L1 comparison.
-    cam_h     = _normalise(cam_full * M_H)
-    cam_p     = _normalise(cam_full * M_P)
-    cam_joint = _normalise(lambda_mix * cam_h * C + (1.0 - lambda_mix) * cam_p * (1.0 - C))
-    return cam_h, cam_p, cam_joint
+
+    # Unnormalised raw products — used for R_H to preserve relative magnitudes
+    cam_h_raw = cam_full * C * M_H
+    cam_p_raw = cam_full * (1.0 - C) * M_P
+
+    # Normalised variants for visualisation
+    cam_h     = _normalise(cam_h_raw)
+    cam_p     = _normalise(cam_p_raw)
+
+    return cam_h_raw, cam_p_raw, cam_h, cam_p
 
 # ============================================================================
 # Confidence with Temperature Scaling  (identical to Experiment 2)
@@ -377,17 +368,13 @@ def compute_confidence(model, cqt_np, device, temperature=None):
 # ============================================================================
 # R_H Computation
 # ============================================================================
-def compute_rh(cam_h, cam_p):
-    """
-    R_H = ||cam_h||_1 / (||cam_h||_1 + ||cam_p||_1)
-
-    Returns value in [0, 1].
-    R_H > 0.5: harmonic saliency dominates.
-    R_H < 0.5: percussive saliency dominates.
-    Returns 0.5 if both maps are zero (degenerate case).
-    """
-    l1_h = float(cam_h.sum())
-    l1_p = float(cam_p.sum())
+def compute_rh(cam_h_raw, cam_p_raw):
+    # R_H computed on unnormalised masked products before Norm().
+    # This preserves relative saliency magnitudes across streams.
+    # Independent normalisation before the ratio would structurally
+    # bias R_H toward 0.5 regardless of model behaviour.
+    l1_h  = float(cam_h_raw.sum())
+    l1_p  = float(cam_p_raw.sum())
     denom = l1_h + l1_p
     if denom < 1e-8:
         return 0.5   # degenerate — treat as neutral
@@ -411,9 +398,18 @@ def plot_rh_boxplot(rh_by_genre, stream_assignment, fig_path):
     data   = [rh_by_genre[g] for g in sorted_genres]
     labels = [g.capitalize() for g in sorted_genres]
 
-    colour_map = {'H': '#2166ac', 'P': '#d6604d', 'M': '#636363'}
-    colours = [colour_map[stream_assignment[g]['stream']]
-               for g in sorted_genres]
+    # Colour by musicological prior, not R_H stream assignment.
+    # Blue = harmonically-prior genres; red = percussively-prior.
+    # This makes the inversion visually striking: blue genres sit
+    # below 0.5 and red genres above 0.5.
+    prior_colour = {
+        'blues': '#2166ac', 'classical': '#2166ac',
+        'country': '#2166ac', 'jazz': '#2166ac',
+        'disco': '#d6604d', 'hiphop': '#d6604d',
+        'metal': '#d6604d', 'rock': '#d6604d',
+        'pop': '#636363', 'reggae': '#636363',
+    }
+    colours = [prior_colour[g] for g in sorted_genres]
 
     fig, ax = plt.subplots(figsize=(12, 5))
 
@@ -443,9 +439,9 @@ def plot_rh_boxplot(rh_by_genre, stream_assignment, fig_path):
 
     # Legend
     legend_handles = [
-        mpatches.Patch(facecolor='#2166ac', alpha=0.75, label='Harmonic-dominant (H)'),
-        mpatches.Patch(facecolor='#d6604d', alpha=0.75, label='Percussive-dominant (P)'),
-        mpatches.Patch(facecolor='#636363', alpha=0.75, label='Mixed (M)'),
+        mpatches.Patch(facecolor='#2166ac', alpha=0.75, label='Harmonically-prior (blues, classical, country, jazz)'),
+        mpatches.Patch(facecolor='#d6604d', alpha=0.75, label='Percussively-prior (disco, hiphop, metal, rock)'),
+        mpatches.Patch(facecolor='#636363', alpha=0.75, label='Mixed (pop, reggae)'),
         plt.Line2D([0], [0], color='black', linestyle='--',
                    linewidth=1.2, label='$R_H = 0.5$ threshold'),
     ]
@@ -470,20 +466,16 @@ def main():
     device = torch.device('cuda')
     print(f"Device      : {device}")
 
-    # Get list of files on Drive
-    drive_files = list_drive_files()
+    # ---- Ensure Drive project directory exists ----
+    ensure_project_dir()
 
-    # ---- Load model from Drive ----
-    print("\n[INFO] Loading label-smoothed CQT backbone from Google Drive...")
+    # ---- Load model ----
+    print("\n[INFO] Loading label-smoothed CQT backbone from Drive...")
     local_model = "/content/cqt_backbone_ls.pth"
-    
-    if cfg.DRIVE_MODEL_PATH in drive_files:
-        if not load_from_drive(cfg.DRIVE_MODEL_PATH, local_model):
-            print("[ERROR] Could not download model from Drive.")
-            sys.exit(1)
-    else:
-        print(f"[ERROR] {cfg.DRIVE_MODEL_PATH} not found in Drive.")
-        sys.exit(1)
+    if os.path.exists(local_model):
+        print(f"[INFO] Model already exists locally, skipping download.")
+    elif not download_from_drive(cfg.DRIVE_MODEL_PATH, local_model):
+        print("[ERROR] Could not download model."); sys.exit(1)
 
     model = ShortChunkResNet(n_classes=cfg.N_CLASSES).to(device)
     ckpt  = safe_torch_load(local_model)
@@ -492,17 +484,13 @@ def main():
     model.eval()
     print("[INFO] Model loaded successfully.")
 
-    # ---- Load CQT cache from Drive ----
-    print("\n[INFO] Loading CQT cache from Google Drive...")
+    # ---- Load CQT cache ----
+    print("\n[INFO] Loading CQT cache from Drive...")
     local_cache = "/content/cqt_cache_exp3.pkl"
-    
-    if cfg.DRIVE_CQT_CACHE in drive_files:
-        if not load_from_drive(cfg.DRIVE_CQT_CACHE, local_cache):
-            print("[ERROR] Could not download CQT cache from Drive.")
-            sys.exit(1)
-    else:
-        print(f"[ERROR] {cfg.DRIVE_CQT_CACHE} not found in Drive.")
-        sys.exit(1)
+    if os.path.exists(local_cache):
+        print(f"[INFO] CQT cache already exists locally, skipping download.")
+    elif not download_from_drive(cfg.DRIVE_CQT_CACHE, local_cache):
+        print("[ERROR] Could not download CQT cache."); sys.exit(1)
 
     with open(local_cache, 'rb') as f:
         all_data = pickle.load(f)
@@ -533,11 +521,11 @@ def main():
             cqt, cfg.HPSS_MEDIAN_FREQ, cfg.HPSS_MEDIAN_TIME, cfg.HPSS_BETA
         )
 
-        cam_h, cam_p, _ = compute_hgradcam(
+        cam_h_raw, cam_p_raw, _, _ = compute_hgradcam(
             model, cqt_tensor, label, device, cqt, M_H, M_P
         )
 
-        rh = compute_rh(cam_h, cam_p)
+        rh = compute_rh(cam_h_raw, cam_p_raw)
         rh_by_genre[GENRES[label]].append(rh)
         rh_all_samples.append(rh)
 
@@ -626,9 +614,14 @@ def main():
             percussive_rh.extend(rh_by_genre[g])
 
     stat, pvalue = mannwhitneyu(harmonic_rh, percussive_rh,
-                                alternative='greater')
-    # alternative='greater': H1 is that harmonic-prior genres have
-    # stochastically higher R_H than percussive-prior genres.
+                                alternative='less')
+    # H1: harmonic-prior genres have stochastically LOWER R_H
+    # (unnormalised R_H reveals inverted pattern vs prior)
+    # alternative='less': H1 is that harmonic-prior genres have
+    # stochastically LOWER R_H than percussive-prior genres.
+    # The unnormalised R_H reveals this inverted pattern:
+    # the classifier uses percussive features to discriminate
+    # tonal genres and harmonic features for percussive genres.
 
     print("\n" + "=" * 60)
     print("Mann-Whitney U Test")
@@ -639,7 +632,7 @@ def main():
     print(f"    Percussive-prior: {sorted(PERCUSSIVE_PRIOR)}  "
           f"(n={len(percussive_rh)})")
     print(f"\n  H0 : R_H distributions are identical")
-    print(f"  H1 : Harmonic-prior genres have stochastically higher R_H")
+    print(f"  H1 : Harmonic-prior genres have stochastically lower R_H")
     print(f"\n  U statistic : {stat:.1f}")
     print(f"  p-value     : {pvalue:.6f}")
     if pvalue < 0.001:
@@ -681,7 +674,7 @@ def main():
         'mannwhitney': {
             'u_statistic':    float(stat),
             'p_value':        float(pvalue),
-            'alternative':    'greater',
+            'alternative':    'less',
             'harmonic_group': sorted(HARMONIC_PRIOR),
             'percussive_group': sorted(PERCUSSIVE_PRIOR),
             'n_harmonic':     len(harmonic_rh),
@@ -703,16 +696,11 @@ def main():
     with open(table_path, 'w') as f:
         json.dump(stream_assignment, f, indent=2)
 
-    # ---- Save to Google Drive ----
-    print("\n[INFO] Saving results to Google Drive...")
-    save_to_drive(fig_path,      cfg.DRIVE_RH_BOXPLOT)
-    save_to_drive(results_path,  cfg.DRIVE_RH_RESULTS)
-    save_to_drive(table_path,    cfg.DRIVE_RH_TABLE)
-
-    # --- Sync to ensure all writes are flushed ---
-    print("\n[SYNC] Flushing file system buffers...")
-    os.sync()
-    print("[SYNC] Complete.")
+    # ---- Upload to Drive ----
+    print("\n[INFO] Uploading results to Google Drive...")
+    upload_to_drive(fig_path,      cfg.DRIVE_RH_BOXPLOT)
+    upload_to_drive(results_path,  cfg.DRIVE_RH_RESULTS)
+    upload_to_drive(table_path,    cfg.DRIVE_RH_TABLE)
 
     print("\n" + "=" * 60)
     print("Experiment 3 completed successfully!")

@@ -21,13 +21,13 @@ Description:
     Variant A requires the Mel-trained backbone (model_01_baseline_mel.pth).
     Variants B–D use the CQT label-smoothed backbone (model_01_baseline_ls.pth).
 
-Input (Drive):
+Input (Google Drive: PROJECT_DIR):
     - model_01_baseline_ls.pth    CQT label-smoothed backbone (Exp 1 v1.1)
     - model_01_baseline_mel.pth   Mel backbone (Exp 1 v1.0 Mel run)
     - gtzan_cqt_cache.pkl         CQT features
     - gtzan_mel_cache.pkl         Mel features  (may need to generate — see note)
 
-Output (Drive + local):
+Output (Google Drive: PROJECT_DIR):
     - exp4_ablation_results.json       DAUC/IAUC per variant + per genre
     - fig_04_01_ablation_bar.png       Bar chart: DAUC/IAUC across variants
     - table_04_01_ablation.json        Table 3 for paper
@@ -35,12 +35,15 @@ Output (Drive + local):
 GPU Required: Yes
 
 NOTE on Mel cache:
-    If gtzan_mel_cache.pkl does not exist on Drive, the script will
+    If gtzan_mel_cache.pkl does not exist in PROJECT_DIR, the script will
     generate it from the CQT cache by recomputing Mel features.
-    This adds ~5 minutes. The script checks Drive first and skips
+    This adds ~5 minutes. The script checks PROJECT_DIR first and skips
     generation if the file exists.
 
 Change Log:
+    v1.1 - Storage migrated from FTP to Google Drive PROJECT_DIR.
+            Added skip-if-exists check for model and cache downloads.
+            Variant C comment clarified.
     v1.0 - Initial implementation.
 """
 
@@ -57,13 +60,13 @@ import numpy as np
 import os
 import json
 import pickle
+import shutil
 from tqdm import tqdm
 from collections import defaultdict
 import matplotlib.pyplot as plt
 import matplotlib.patches as mpatches
 from scipy.ndimage import zoom, median_filter
 import warnings
-import shutil
 warnings.filterwarnings("ignore")
 
 # --- Fix PyTorch 2.6 weights_only warning ---
@@ -84,7 +87,9 @@ if not torch.cuda.is_available():
     sys.exit(1)
 print("CUDA available: True. Proceeding...")
 
-# --- Mount Google Drive ---
+# ============================================================================
+# Mount Drive  (persistent storage)
+# ============================================================================
 from google.colab import drive
 drive.mount('/content/drive')
 
@@ -94,43 +99,24 @@ drive.mount('/content/drive')
 PROJECT_DIR = "/content/drive/MyDrive/paper/harmonic-GradCAM/"  # Persistent storage
 
 def ensure_project_dir():
-    """Create project directory in Google Drive if it doesn't exist."""
+    """Create PROJECT_DIR on Google Drive if it does not already exist."""
     os.makedirs(PROJECT_DIR, exist_ok=True)
+    print(f"[Drive] Project directory confirmed: {PROJECT_DIR}")
 
-def save_to_drive(local_path, remote_name):
-    """Copy a local file to Google Drive project folder."""
-    ensure_project_dir()
-    dest_path = os.path.join(PROJECT_DIR, remote_name)
-    try:
-        shutil.copy2(local_path, dest_path)
-        print(f"  [DRIVE OK] {local_path}  →  {dest_path}")
-    except Exception as e:
-        print(f"  [DRIVE FAIL] {local_path}: {e}")
+def upload_to_drive(local_path, remote_name):
+    """Copy a local file to PROJECT_DIR on Google Drive."""
+    dest = os.path.join(PROJECT_DIR, remote_name)
+    shutil.copy2(local_path, dest)
 
-def load_from_drive(remote_name, local_path):
-    """Copy a file from Google Drive project folder to local path."""
-    ensure_project_dir()
-    src_path = os.path.join(PROJECT_DIR, remote_name)
-    if os.path.exists(src_path):
-        try:
-            shutil.copy2(src_path, local_path)
-            print(f"  [DRIVE OK] {src_path}  →  {local_path}")
-            return True
-        except Exception as e:
-            print(f"  [DRIVE FAIL] copy from {src_path}: {e}")
-            return False
-    else:
-        print(f"  [DRIVE MISSING] {src_path} not found")
+def download_from_drive(remote_name, local_path):
+    """Copy a file from PROJECT_DIR on Google Drive to local disk.
+    Returns True if the source exists, False otherwise."""
+    src = os.path.join(PROJECT_DIR, remote_name)
+    if not os.path.exists(src):
+        print(f"[Drive] {remote_name} not found in {PROJECT_DIR}")
         return False
-
-def list_drive_files():
-    """List files in the Google Drive project directory."""
-    ensure_project_dir()
-    try:
-        return [f for f in os.listdir(PROJECT_DIR) if os.path.isfile(os.path.join(PROJECT_DIR, f))]
-    except Exception as e:
-        print(f"  [DRIVE] Could not list files: {e}")
-        return []
+    shutil.copy2(src, local_path)
+    return True
 
 def safe_torch_load(filepath):
     return torch.load(filepath, weights_only=False)
@@ -168,15 +154,15 @@ class Config:
     N_PERTURBATION_STEPS = 50
     TEMPERATURE          = 3.0
 
-    # Drive paths
-    DRIVE_CQT_MODEL       = "model_01_baseline_ls.pth"
-    DRIVE_MEL_MODEL       = "model_01_baseline_mel.pth"
-    DRIVE_CQT_CACHE       = "gtzan_cqt_cache.pkl"
-    DRIVE_MEL_CACHE       = "gtzan_mel_cache.pkl"
-    DRIVE_RESULTS         = "exp4_ablation_results.json"
-    DRIVE_BAR_CHART       = "fig_04_01_ablation_bar.png"
-    DRIVE_TABLE           = "table_04_01_ablation.json"
-    RESULTS_DIR           = "/content/results_exp4"
+    # Google Drive output filenames (all under PROJECT_DIR)
+    DRIVE_CQT_MODEL     = "model_01_baseline_ls.pth"
+    DRIVE_MEL_MODEL     = "model_01_baseline_mel.pth"
+    DRIVE_CQT_CACHE     = "gtzan_cqt_cache.pkl"
+    DRIVE_MEL_CACHE     = "gtzan_mel_cache.pkl"
+    DRIVE_RESULTS       = "exp4_ablation_results.json"
+    DRIVE_BAR_CHART     = "fig_04_01_ablation_bar.png"
+    DRIVE_TABLE         = "table_04_01_ablation.json"
+    RESULTS_DIR         = "/content/results_exp4"
 
 cfg = Config()
 os.makedirs(cfg.RESULTS_DIR, exist_ok=True)
@@ -267,6 +253,7 @@ def generate_mel_cache(cqt_cache, sample_rate=22050, n_mels=128,
     Generate Mel spectrogram features from raw audio.
     Since we only have CQT features cached, we reconstruct Mel
     from the same segments using librosa.
+    Falls back to loading GTZAN audio from Google Drive if needed.
 
     In practice, this function converts the CQT cache format into a
     mel cache format by recomputing from the same (cqt, label) pairs.
@@ -408,10 +395,9 @@ def compute_saliency_variant(model, input_tensor, target_class, device,
         Standard Grad-CAM upsampled to input resolution.
 
     Variant C (use_hpss=True, use_coherence=False):
-        Grad-CAM base upsampled, then split by HPSS masks only.
-        cam_joint = 0.5 * (cam_full * M_H) + 0.5 * (cam_full * M_P)
-        = cam_full  (HPSS masks sum to 1 pointwise, so joint = cam_full)
-        — reported separately for M_H and M_P streams.
+        Grad-CAM base upsampled, then split by HPSS masks M_H and M_P
+        only — no coherence weighting. cam_h = Norm(cam_full * M_H),
+        cam_p = Norm(cam_full * M_P).
 
     Variant D (use_hpss=True, use_coherence=True):
         Full H-GradCAM: Grad-CAM base + HPSS masks + coherence map C.
@@ -599,20 +585,16 @@ def main():
     device = torch.device('cuda')
     print(f"\nDevice: {device}")
 
-    # Get list of files on Drive
-    drive_files = list_drive_files()
+    # ---- Ensure Drive project directory exists ----
+    ensure_project_dir()
 
-    # ---- Load models from Drive ----
+    # ---- Load models ----
     print("\n[INFO] Loading CQT backbone (Variants B, C, D)...")
     local_cqt_model = "/content/cqt_model_abl.pth"
-    if cfg.DRIVE_CQT_MODEL in drive_files:
-        if not load_from_drive(cfg.DRIVE_CQT_MODEL, local_cqt_model):
-            print("[ERROR] Could not download CQT model from Drive.")
-            sys.exit(1)
-    else:
-        print(f"[ERROR] {cfg.DRIVE_CQT_MODEL} not found in Drive.")
-        sys.exit(1)
-
+    if os.path.exists(local_cqt_model):
+        print("[INFO] CQT model already exists locally, skipping download.")
+    elif not download_from_drive(cfg.DRIVE_CQT_MODEL, local_cqt_model):
+        print("[ERROR] Could not download CQT model."); sys.exit(1)
     cqt_model = ShortChunkResNet(n_classes=cfg.N_CLASSES).to(device)
     ckpt = safe_torch_load(local_cqt_model)
     state = ckpt.get('model_state_dict', ckpt) if isinstance(ckpt, dict) else ckpt
@@ -622,14 +604,10 @@ def main():
 
     print("\n[INFO] Loading Mel backbone (Variant A)...")
     local_mel_model = "/content/mel_model_abl.pth"
-    if cfg.DRIVE_MEL_MODEL in drive_files:
-        if not load_from_drive(cfg.DRIVE_MEL_MODEL, local_mel_model):
-            print("[ERROR] Could not download Mel model from Drive.")
-            sys.exit(1)
-    else:
-        print(f"[ERROR] {cfg.DRIVE_MEL_MODEL} not found in Drive.")
-        sys.exit(1)
-
+    if os.path.exists(local_mel_model):
+        print("[INFO] Mel model already exists locally, skipping download.")
+    elif not download_from_drive(cfg.DRIVE_MEL_MODEL, local_mel_model):
+        print("[ERROR] Could not download Mel model."); sys.exit(1)
     mel_model = ShortChunkResNet(n_classes=cfg.N_CLASSES).to(device)
     ckpt = safe_torch_load(local_mel_model)
     state = ckpt.get('model_state_dict', ckpt) if isinstance(ckpt, dict) else ckpt
@@ -637,39 +615,31 @@ def main():
     mel_model.eval()
     print("[INFO] Mel model loaded.")
 
-    # ---- Load CQT cache from Drive ----
+    # ---- Load CQT cache ----
     print("\n[INFO] Loading CQT cache...")
     local_cqt_cache = "/content/cqt_cache_abl.pkl"
-    if cfg.DRIVE_CQT_CACHE in drive_files:
-        if not load_from_drive(cfg.DRIVE_CQT_CACHE, local_cqt_cache):
-            print("[ERROR] Could not download CQT cache from Drive.")
-            sys.exit(1)
-    else:
-        print(f"[ERROR] {cfg.DRIVE_CQT_CACHE} not found in Drive.")
-        sys.exit(1)
-
+    if os.path.exists(local_cqt_cache):
+        print("[INFO] CQT cache already exists locally, skipping download.")
+    elif not download_from_drive(cfg.DRIVE_CQT_CACHE, local_cqt_cache):
+        print("[ERROR] Could not download CQT cache."); sys.exit(1)
     with open(local_cqt_cache, 'rb') as f:
         cqt_data = pickle.load(f)
     print(f"[INFO] CQT cache: {len(cqt_data)} segments.")
 
     # ---- Load or generate Mel cache ----
-    print("\n[INFO] Checking for Mel cache on Drive...")
+    print("\n[INFO] Checking for Mel cache in PROJECT_DIR...")
     local_mel_cache = "/content/mel_cache_abl.pkl"
-    if cfg.DRIVE_MEL_CACHE in drive_files:
-        if load_from_drive(cfg.DRIVE_MEL_CACHE, local_mel_cache):
-            print("[INFO] Mel cache loaded from Drive.")
-            with open(local_mel_cache, 'rb') as f:
-                mel_data = pickle.load(f)
-        else:
-            print("[ERROR] Could not download Mel cache from Drive.")
-            sys.exit(1)
+    if download_from_drive(cfg.DRIVE_MEL_CACHE, local_mel_cache):
+        print("[INFO] Mel cache loaded from Google Drive.")
+        with open(local_mel_cache, 'rb') as f:
+            mel_data = pickle.load(f)
     else:
         print("[INFO] Mel cache not found. Generating from CQT cache...")
         mel_data = generate_mel_cache(cqt_data)
         with open(local_mel_cache, 'wb') as f:
             pickle.dump(mel_data, f)
-        save_to_drive(local_mel_cache, cfg.DRIVE_MEL_CACHE)
-        print("[INFO] Mel cache uploaded to Drive for future runs.")
+        upload_to_drive(local_mel_cache, cfg.DRIVE_MEL_CACHE)
+        print("[INFO] Mel cache uploaded to Google Drive for future runs.")
 
     # ---- Stratified test splits ----
     print("\n[INFO] Building stratified test splits...")
@@ -817,16 +787,11 @@ def main():
     with open(table_path, 'w') as f:
         json.dump(table_out, f, indent=2)
 
-    # ---- Save to Drive ----
-    print("\n[INFO] Saving results to Google Drive...")
-    save_to_drive(fig_path,      cfg.DRIVE_BAR_CHART)
-    save_to_drive(results_path,  cfg.DRIVE_RESULTS)
-    save_to_drive(table_path,    cfg.DRIVE_TABLE)
-
-    # --- Sync to ensure all writes are flushed ---
-    print("\n[SYNC] Flushing file system buffers...")
-    os.sync()
-    print("[SYNC] Complete.")
+    # ---- Upload ----
+    print("\n[INFO] Uploading results to Google Drive...")
+    upload_to_drive(fig_path,      cfg.DRIVE_BAR_CHART)
+    upload_to_drive(results_path,  cfg.DRIVE_RESULTS)
+    upload_to_drive(table_path,    cfg.DRIVE_TABLE)
 
     print("\n" + "=" * 60)
     print("Experiment 4 completed successfully!")
